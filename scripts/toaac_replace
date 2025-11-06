@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -e
+IFS=$'\n\t'
+
+# This script converts all audio to AAC (option A): FLAC/WAV/PCM/etc -> AAC
+# Video/subtitles/metadata preserved (video copied)
+# Replaces the original file only on success.
+
+FFMPEG="/usr/bin/ffmpeg"
+ZENITY="/usr/bin/zenity"
+NOTIFY="/usr/bin/notify-send"
+
+for INPUT in "$@"; do
+  [[ -f "$INPUT" ]] || continue
+
+  DIR="$(dirname "$INPUT")"
+  BASENAME="$(basename "$INPUT")"
+  EXT="${BASENAME##*.}"
+  NAME="${BASENAME%.*}"
+
+  TMP_OUTPUT="$(mktemp --tmpdir="$DIR" ".${NAME}.XXXXXX.${EXT}")"
+
+  # duration
+  DURATION=$($FFMPEG -i "$INPUT" 2>&1 | grep "Duration" | awk '{print $2}' | tr -d , || echo "00:00:00.00")
+  HOURS=${DURATION:0:2}
+  MINUTES=${DURATION:3:2}
+  SECONDS=${DURATION:6:5}
+  TOTAL_SEC=$(echo "$HOURS*3600 + $MINUTES*60 + $SECONDS" | bc)
+
+  (
+    # -c:a aac will transcode all audio streams to AAC
+    $FFMPEG -y -i "$INPUT" \
+      -map 0 \
+      -c:v copy \
+      -c:a aac -b:a 192k -ar 48000 -ac 2 \
+      -c:s copy \
+      -map_metadata 0 \
+      "$TMP_OUTPUT" -progress pipe:1 2>/dev/null | \
+    while read -r line; do
+      if [[ "$line" =~ out_time_ms=([0-9]+) ]]; then
+        OUT_MS=${BASH_REMATCH[1]}
+        OUT_SEC=$(echo "$OUT_MS / 1000000" | bc)
+        if [[ "$TOTAL_SEC" -gt 0 ]]; then
+          PCT=$(echo "$OUT_SEC * 100 / $TOTAL_SEC" | bc)
+          if [[ "$PCT" -lt 0 ]]; then PCT=0; fi
+          if [[ "$PCT" -gt 100 ]]; then PCT=100; fi
+        else
+          PCT=0
+        fi
+        echo $PCT
+        echo "# Converting $BASENAME — $(date -u -d @$OUT_SEC +%T) elapsed"
+      fi
+    done
+  ) | $ZENITY --progress --title="To AAC (replace)" --percentage=0 --auto-close --width=420
+
+  if [[ -f "$TMP_OUTPUT" ]]; then
+    mv "$INPUT" "${INPUT}.bak"
+    mv "$TMP_OUTPUT" "$INPUT"
+    rm -f "${INPUT}.bak"
+    $NOTIFY "To AAC" "Replaced: $BASENAME"
+  else
+    $NOTIFY "To AAC" "Conversion failed: $BASENAME"
+  fi
+done

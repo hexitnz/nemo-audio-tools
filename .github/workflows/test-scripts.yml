@@ -1,0 +1,28 @@
+name: Test Nemo scripts
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Check dependencies present on runner
+        run: |
+          for cmd in ffmpeg zenity notify-send; do
+            if ! command -v "$cmd" >/dev/null 2>&1; then
+              echo "$cmd not installed"
+              exit 1
+            fi
+          done
+
+      - name: Bash syntax check
+        run: |
+          bash -n scripts/aac2flac_replace
+          bash -n scripts/aac2flac_mkv
+          bash -n scripts/toaac_replace
+          bash -n scripts/toaac_mp4
